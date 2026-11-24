@@ -15,10 +15,8 @@ jest.mock('../src/db/sqlite', () => ({
 jest.mock('../src/services/tokens', () => ({ getAccessToken: jest.fn(), LEGACY_TOKEN_KEY: 'hetu_auth_token' }));
 jest.mock('../src/services/auth.service', () => ({
   AuthService: {
-    signUp: jest.fn(),
-    confirmSignUp: jest.fn(),
-    resendSignUpCode: jest.fn(),
-    signIn: jest.fn(),
+    signInWithGoogle: jest.fn(),
+    deleteAccount: jest.fn(),
     signOut: jest.fn(),
     hasSession: jest.fn(),
     getMe: jest.fn(),
@@ -51,7 +49,6 @@ const user: UserOut = {
   onboarding_complete: true,
   created_at: '2026-01-01T00:00:00Z',
 };
-const named = (name: string) => Object.assign(new Error(name), { name });
 const httpError = (status: number) => ({ isAxiosError: true, message: `status ${status}`, response: { status, data: {} } });
 const offlineError = () => ({ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' });
 
@@ -62,9 +59,8 @@ beforeEach(() => {
   (OnboardingService.getProfile as jest.Mock).mockResolvedValue({});
   (UsageService.getToday as jest.Mock).mockResolvedValue({ plan: 'free' });
   auth.signOut.mockResolvedValue(undefined);
-  auth.resendSignUpCode.mockResolvedValue(undefined);
   secure.getItemAsync.mockResolvedValue(null);
-  useAuthStore.setState({ user: null, isLoading: true, isOffline: false, pendingSignUp: null });
+  useAuthStore.setState({ user: null, isLoading: true, isOffline: false });
   useUsageStore.setState({ usage: null });
 });
 
@@ -168,115 +164,43 @@ describe('initialize', () => {
   });
 });
 
-describe('login', () => {
-  it('signs in and loads the backend user', async () => {
-    auth.signIn.mockResolvedValue('signed_in');
+describe('loginWithGoogle', () => {
+  it('signs in with Google and loads the backend user', async () => {
+    auth.signInWithGoogle.mockResolvedValue('signed_in');
     auth.getMe.mockResolvedValue(user);
 
-    const result = await state().login('a@b.co', 'pw');
+    const result = await state().loginWithGoogle();
 
     expect(result).toEqual({ status: 'signed_in', user });
     expect(state().user).toEqual(user);
     expect(sqlite.saveUser).toHaveBeenCalledWith(user);
+    expect(UsageService.getToday).toHaveBeenCalled();
+  });
+
+  it('does nothing further when the user closes the browser', async () => {
+    auth.signInWithGoogle.mockResolvedValue('cancelled');
+
+    expect(await state().loginWithGoogle()).toEqual({ status: 'cancelled' });
+    expect(auth.getMe).not.toHaveBeenCalled();
+    expect(state().user).toBeNull();
   });
 
   it('does not leave a half signed-in session when the backend rejects the new sign-in', async () => {
-    auth.signIn.mockResolvedValue('signed_in');
+    auth.signInWithGoogle.mockResolvedValue('signed_in');
     auth.getMe.mockRejectedValue(httpError(403));
 
-    await expect(state().login('a@b.co', 'pw')).rejects.toBeDefined();
+    await expect(state().loginWithGoogle()).rejects.toBeDefined();
 
     expect(auth.signOut).toHaveBeenCalled();
     expect(state().user).toBeNull();
   });
 
-  it('for an unverified account, sends a new code and remembers the credentials for after it', async () => {
-    auth.signIn.mockResolvedValue('confirm_sign_up');
+  it('lets a failed Google sign-in through as an error', async () => {
+    const failure = Object.assign(new Error('invalid_request'), { name: 'OAuthSignInException' });
+    auth.signInWithGoogle.mockRejectedValue(failure);
 
-    const result = await state().login('a@b.co', 'pw');
-
-    expect(result).toEqual({ status: 'confirm_sign_up' });
-    expect(auth.resendSignUpCode).toHaveBeenCalledWith('a@b.co');
-    expect(state().pendingSignUp).toEqual({ email: 'a@b.co', password: 'pw' });
+    await expect(state().loginWithGoogle()).rejects.toMatchObject({ name: 'OAuthSignInException' });
     expect(auth.getMe).not.toHaveBeenCalled();
-  });
-
-  it('reports that a password reset is needed', async () => {
-    auth.signIn.mockResolvedValue('reset_password');
-    expect(await state().login('a@b.co', 'pw')).toEqual({ status: 'reset_password' });
-  });
-
-  it('lets a wrong password through as an error', async () => {
-    auth.signIn.mockRejectedValue(named('NotAuthorizedException'));
-    await expect(state().login('a@b.co', 'bad')).rejects.toMatchObject({ name: 'NotAuthorizedException' });
-  });
-});
-
-describe('register', () => {
-  it('creates the account and waits for the emailed code', async () => {
-    auth.signUp.mockResolvedValue('confirm_sign_up');
-
-    const result = await state().register('a@b.co', 'Passw0rd1', 'Ada');
-
-    expect(result).toEqual({ status: 'confirm_sign_up' });
-    expect(auth.signUp).toHaveBeenCalledWith('a@b.co', 'Passw0rd1', 'Ada');
-    expect(state().pendingSignUp).toEqual({ email: 'a@b.co', password: 'Passw0rd1' });
-  });
-
-  it('for an email that registered but never verified, sends a new code', async () => {
-    auth.signUp.mockRejectedValue(named('UsernameExistsException'));
-    auth.resendSignUpCode.mockResolvedValue(undefined);
-
-    expect(await state().register('a@b.co', 'Passw0rd1', 'Ada')).toEqual({ status: 'confirm_sign_up' });
-  });
-
-  it('for an email that already has a verified account, says so', async () => {
-    auth.signUp.mockRejectedValue(named('UsernameExistsException'));
-    auth.resendSignUpCode.mockRejectedValue(named('InvalidParameterException')); // "User is already confirmed"
-
-    expect(await state().register('a@b.co', 'Passw0rd1', 'Ada')).toEqual({ status: 'account_exists' });
-    expect(state().pendingSignUp).toBeNull();
-  });
-
-  it('passes other errors on, such as a rejected password', async () => {
-    auth.signUp.mockRejectedValue(named('InvalidPasswordException'));
-    await expect(state().register('a@b.co', 'weak', 'Ada')).rejects.toMatchObject({ name: 'InvalidPasswordException' });
-  });
-});
-
-describe('confirmEmail', () => {
-  it('after the code is accepted, signs the user in with the credentials from sign-up', async () => {
-    useAuthStore.setState({ pendingSignUp: { email: 'a@b.co', password: 'Passw0rd1' } });
-    auth.signIn.mockResolvedValue('signed_in');
-    auth.getMe.mockResolvedValue(user);
-
-    const result = await state().confirmEmail('a@b.co', '123456');
-
-    expect(auth.confirmSignUp).toHaveBeenCalledWith('a@b.co', '123456');
-    expect(auth.signIn).toHaveBeenCalledWith('a@b.co', 'Passw0rd1');
-    expect(result).toEqual({ status: 'signed_in', user });
-    expect(state().pendingSignUp).toBeNull();
-  });
-
-  it('asks the user to sign in when there are no credentials to use (e.g. the app was restarted)', async () => {
-    expect(await state().confirmEmail('a@b.co', '123456')).toEqual({ status: 'sign_in_required' });
-    expect(auth.signIn).not.toHaveBeenCalled();
-  });
-
-  it('asks the user to sign in when the automatic sign-in fails, since the email is verified anyway', async () => {
-    useAuthStore.setState({ pendingSignUp: { email: 'a@b.co', password: 'not-the-original' } });
-    auth.signIn.mockRejectedValue(named('NotAuthorizedException'));
-
-    expect(await state().confirmEmail('a@b.co', '123456')).toEqual({ status: 'sign_in_required' });
-  });
-
-  it('a wrong code is an error and keeps the pending sign-up for the retry', async () => {
-    useAuthStore.setState({ pendingSignUp: { email: 'a@b.co', password: 'Passw0rd1' } });
-    auth.confirmSignUp.mockRejectedValue(named('CodeMismatchException'));
-
-    await expect(state().confirmEmail('a@b.co', '000000')).rejects.toMatchObject({ name: 'CodeMismatchException' });
-
-    expect(state().pendingSignUp).not.toBeNull();
   });
 });
 
@@ -319,6 +243,38 @@ describe('logout and session expiry', () => {
 
     expect(auth.signOut).toHaveBeenCalledTimes(1);
     expect(state().user).toBeNull();
+  });
+});
+
+describe('deleteAccount', () => {
+  beforeEach(() => {
+    useAuthStore.setState({ user, isLoading: false });
+    useChatStore.setState({ conversations: [{ id: 'c1' } as any], messages: [{ id: 'm' } as any] });
+    useProfileStore.setState({ profile: { user_id: 'u1' } as any });
+  });
+
+  it('after the server deletes the account, signs out and clears everything on this device', async () => {
+    auth.deleteAccount.mockResolvedValue(undefined);
+
+    await state().deleteAccount();
+
+    expect(auth.deleteAccount).toHaveBeenCalled();
+    expect(auth.signOut).toHaveBeenCalled();
+    expect(sqlite.clearAllData).toHaveBeenCalled();
+    expect(state().user).toBeNull();
+    expect(useChatStore.getState()).toMatchObject({ conversations: [], messages: [] });
+    expect(useProfileStore.getState().profile).toBeNull();
+  });
+
+  it('keeps the user signed in, with their data, when the server could not delete the account', async () => {
+    auth.deleteAccount.mockRejectedValue(httpError(502));
+
+    await expect(state().deleteAccount()).rejects.toBeDefined();
+
+    expect(auth.signOut).not.toHaveBeenCalled();
+    expect(sqlite.clearAllData).not.toHaveBeenCalled();
+    expect(state().user).toEqual(user);
+    expect(useChatStore.getState().conversations).toHaveLength(1);
   });
 });
 

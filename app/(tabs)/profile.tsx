@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  TouchableOpacity, Alert,
+  TouchableOpacity, Alert, ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -10,12 +10,15 @@ import { useAuthStore } from '../../src/store/auth.store';
 import { useProfileStore } from '../../src/store/profile.store';
 import { useUsageStore } from '../../src/store/usage.store';
 import { UsageMeter } from '../../src/components/usage/UsageMeter';
+import { openPrivacyPolicy } from '../../src/utils/privacy';
+import { getErrorMessage } from '../../src/utils/errors';
 import { Colors } from '../../src/constants/colors';
 import { BorderRadius, FontSize, FontWeight, Spacing } from '../../src/constants/layout';
 
 export default function ProfileScreen() {
   const router = useRouter();
-  const { user, logout } = useAuthStore();
+  const { user, logout, deleteAccount } = useAuthStore();
+  const [deleting, setDeleting] = useState(false);
   const { profile, loadProfile } = useProfileStore();
   const usage = useUsageStore((s) => s.usage);
   const refreshUsage = useUsageStore((s) => s.refresh);
@@ -43,6 +46,35 @@ export default function ProfileScreen() {
         },
       },
     ]);
+  }
+
+  function handleDeleteAccount() {
+    Alert.alert(
+      'Delete your account?',
+      'This permanently deletes your profile, your conversations and your insights, and removes your sign-in. This can\'t be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete account',
+          style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            try {
+              await deleteAccount();
+              router.replace('/(auth)/login');
+            } catch (err: unknown) {
+              // The account is still there (or only partly deleted): the user can try again
+              Alert.alert(
+                'Could not delete your account',
+                getErrorMessage(err, 'Something went wrong. Please try again.')
+              );
+            } finally {
+              setDeleting(false);
+            }
+          },
+        },
+      ]
+    );
   }
 
   return (
@@ -88,12 +120,38 @@ export default function ProfileScreen() {
         {/* Actions */}
         <View style={styles.section}>
           <TouchableOpacity
+            style={styles.linkBtn}
+            onPress={openPrivacyPolicy}
+            activeOpacity={0.8}
+            accessibilityRole="link"
+          >
+            <Ionicons name="shield-checkmark-outline" size={20} color={Colors.teal[400]} />
+            <Text style={styles.linkBtnText}>Privacy Policy</Text>
+            <Ionicons name="open-outline" size={16} color={Colors.text.tertiary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
             style={styles.dangerBtn}
             onPress={handleLogout}
             activeOpacity={0.8}
           >
             <Ionicons name="log-out-outline" size={20} color={Colors.sentiment.negative} />
             <Text style={styles.dangerBtnText}>Sign out</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.deleteBtn}
+            onPress={handleDeleteAccount}
+            disabled={deleting}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+          >
+            {deleting ? (
+              <ActivityIndicator size="small" color={Colors.sentiment.negative} />
+            ) : (
+              <Ionicons name="trash-outline" size={20} color={Colors.sentiment.negative} />
+            )}
+            <Text style={styles.dangerBtnText}>{deleting ? 'Deleting account…' : 'Delete account'}</Text>
           </TouchableOpacity>
         </View>
 
@@ -147,10 +205,23 @@ const styles = StyleSheet.create({
   infoLabel: { fontSize: FontSize.xs, color: Colors.text.tertiary, marginBottom: 2 },
   infoValue: { fontSize: FontSize.md, color: Colors.text.primary },
 
+  linkBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
+    backgroundColor: Colors.bg.secondary, padding: Spacing.md, marginBottom: Spacing.md,
+    borderRadius: BorderRadius.md, borderWidth: 1, borderColor: Colors.bg.border,
+  },
+  linkBtnText: { flex: 1, color: Colors.text.primary, fontSize: FontSize.md, fontWeight: FontWeight.semibold },
+
   dangerBtn: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
     backgroundColor: Colors.bg.secondary, padding: Spacing.md,
     borderRadius: BorderRadius.md, borderWidth: 1, borderColor: Colors.sentiment.negative + '40',
   },
   dangerBtnText: { color: Colors.sentiment.negative, fontSize: FontSize.md, fontWeight: FontWeight.semibold },
+  // Same look as sign out, set apart a little: deleting is the one action that can't be undone
+  deleteBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
+    backgroundColor: Colors.bg.secondary, padding: Spacing.md, marginTop: Spacing.md,
+    borderRadius: BorderRadius.md, borderWidth: 1, borderColor: Colors.sentiment.negative + '40',
+  },
 });

@@ -77,6 +77,7 @@ Edit `.env`:
 EXPO_PUBLIC_API_URL=http://<your-machine-LAN-IP>:8000
 EXPO_PUBLIC_COGNITO_USER_POOL_ID=<mobile_cognito_user_pool_id from terraform output>
 EXPO_PUBLIC_COGNITO_CLIENT_ID=<mobile_cognito_client_id from terraform output>
+EXPO_PUBLIC_COGNITO_OAUTH_DOMAIN=<mobile_cognito_oauth_domain from terraform output>
 ```
 
 > Use your computer's **LAN IP** (not `localhost`/`127.0.0.1`) so physical devices/emulators on the same network can reach your backend. Find it with `ipconfig getifaddr en0` (macOS Wi-Fi) or `ipconfig` (Windows).
@@ -85,16 +86,19 @@ EXPO_PUBLIC_COGNITO_CLIENT_ID=<mobile_cognito_client_id from terraform output>
 >
 > Changing `.env` requires a full restart of `expo start` (env vars are read at bundler start, not hot-reloaded).
 >
-> **EAS builds don't read your local `.env`.** Set the same three variables for each build profile (in `eas.json` under `env`, or as EAS environment variables), with `EXPO_PUBLIC_API_URL` pointing at the API Gateway mobile route (e.g. `https://api.hetuengine.ai/app`).
+> **EAS builds don't read your local `.env`.** Set the same four variables for each build profile (in `eas.json` under `env`, or as EAS environment variables), with `EXPO_PUBLIC_API_URL` pointing at the API Gateway mobile route (e.g. `https://api.hetuengine.ai/app`).
 
 ### Authentication
-Sign-up, sign-in, email verification and password reset run directly against an **Amazon Cognito** user pool (`hetu-app-users`, see `hetu-terraform/cognito_app.tf`) through AWS Amplify's Auth module (`src/services/auth.service.ts`). No password ever reaches our backend.
+Users sign in with **Google**, through an **Amazon Cognito** user pool (`hetu-app-users`, see `hetu-terraform/cognito_app.tf`) and AWS Amplify's Auth module (`src/services/auth.service.ts`). There are no passwords: Amplify opens Google in the system browser (OAuth authorization code grant with PKCE) and Cognito creates the user on their first sign-in, so "Continue with Google" is both sign-in and sign-up (`app/(auth)/login.tsx`).
 
 - The app sends the Cognito **access token** on every API request (`src/services/api.ts`). The first call to `GET /auth/me` creates the user in the backend; later calls just look it up.
+- The browser returns to the app at `hetu://oauth-callback` (`OAUTH_REDIRECT_URL` in `src/constants/config.ts`, which must match the Cognito app client's callback and logout URLs). `app/oauth-callback.tsx` only exists so Expo Router has a route for that URL.
 - Tokens are kept in the device's secure storage (`src/services/secureStorage.ts`). Access tokens last an hour: on a 401 the API client refreshes the token and retries once, and only signs the user out if the session can't be renewed (being offline never does).
-- Sign-up flow: `register` → emailed code on `verify-email` → signed in automatically. `forgot-password` handles resets.
+- Profile → **Delete account** calls `DELETE /auth/me` (`AuthService.deleteAccount`). The backend deletes everything stored about the user and then their Cognito user; the app clears the device only after that succeeds, so a failed attempt can simply be retried. App Store and Play Store both require this to be possible inside the app.
+- Signing out also briefly opens Cognito's logout page in the browser (Amplify does this for every browser-based sign-in).
+- Before signing in, the user must tick "I agree to the Privacy Policy" (`app/(auth)/login.tsx`); the Profile tab links to it as well. Both open the web page (`PRIVACY_POLICY_URL` in `src/constants/config.ts`), which lives in the website repo at `frontend/public/privacy/`, so there is one copy to keep up to date.
 - Each user has a daily allowance of LLM usage; `GET /usage/today` feeds the meter on the Profile tab, and a chat reply of HTTP 429 means the limit was reached or the previous message is still being answered.
-- Amplify's sign-in uses native code, so **the dev client must be rebuilt** after pulling this change (§4).
+- The browser sign-in needs `@aws-amplify/rtn-web-browser`, a native module, so **the dev client must be rebuilt** after pulling this change (§4). It does not work in Expo Go.
 
 ### Tests
 ```bash

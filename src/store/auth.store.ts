@@ -12,31 +12,21 @@ import { SQLiteService } from '../db/sqlite';
 import { isRenewalUnavailable } from '../utils/errors';
 import type { UserOut } from '../types/api.types';
 
-/** What a sign-in, sign-up or code confirmation ended with; each screen routes on `status`. */
-export type SignedIn = { status: 'signed_in'; user: UserOut };
-export type NeedsEmailCode = { status: 'confirm_sign_up' };
-export type NeedsPasswordReset = { status: 'reset_password' };
-export type SignInResult = SignedIn | NeedsEmailCode | NeedsPasswordReset;
-export type RegisterResult = SignInResult | { status: 'account_exists' };
-export type ConfirmResult = SignInResult | { status: 'sign_in_required' };
+/** What "Continue with Google" ended with: signed in, or the user closed the browser. */
+export type GoogleSignInResult = { status: 'signed_in'; user: UserOut } | { status: 'cancelled' };
 
 interface AuthState {
   user: UserOut | null;
   isLoading: boolean;
   isOffline: boolean;
-  /**
-   * Credentials of a sign-up waiting for its email code, so the user is signed in as soon
-   * as they confirm. Kept in memory only; gone when the app closes.
-   */
-  pendingSignUp: { email: string; password: string } | null;
 
   // Actions
   initialize: () => Promise<void>;
-  login: (email: string, password: string) => Promise<SignInResult>;
-  register: (email: string, password: string, fullName: string) => Promise<RegisterResult>;
-  confirmEmail: (email: string, code: string) => Promise<ConfirmResult>;
-  resendCode: (email: string) => Promise<void>;
+  /** Sign in (or sign up: the first sign-in creates the account) with Google. */
+  loginWithGoogle: () => Promise<GoogleSignInResult>;
   logout: () => Promise<void>;
+  /** Permanently delete the account on the server, then clear this device. Throws if the server couldn't. */
+  deleteAccount: () => Promise<void>;
   /** The session can't be renewed: clear everything local. Called by the API client and by the actions below. */
   handleSessionExpired: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -79,7 +69,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     });
     useProfileStore.setState({ profile: null, personality: null });
     useUsageStore.getState().clear();
-    set({ user: null, isOffline: false, pendingSignUp: null });
+    set({ user: null, isOffline: false });
   }
 
   /** Fetch the backend user for a fresh Cognito session; the first call creates it. */
@@ -106,7 +96,6 @@ export const useAuthStore = create<AuthState>((set, get) => {
     user: null,
     isLoading: true,
     isOffline: false,
-    pendingSignUp: null,
 
     /**
      * Called once on app start: if a Cognito session is stored, fetch /auth/me, or fall
@@ -151,60 +140,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
       }
     },
 
-    login: async (email, password) => {
-      const outcome = await AuthService.signIn(email, password);
-
-      if (outcome === 'confirm_sign_up') {
-        // The account exists but its email was never verified: send a fresh code
-        await AuthService.resendSignUpCode(email).catch(() => {});
-        set({ pendingSignUp: { email, password } });
-        return { status: 'confirm_sign_up' };
-      }
-      if (outcome === 'reset_password') return { status: 'reset_password' };
+    loginWithGoogle: async () => {
+      const outcome = await AuthService.signInWithGoogle();
+      if (outcome === 'cancelled') return { status: 'cancelled' };
 
       const user = await loadSignedInUser();
       return { status: 'signed_in', user };
-    },
-
-    register: async (email, password, fullName) => {
-      try {
-        const outcome = await AuthService.signUp(email, password, fullName);
-        if (outcome === 'done') return await get().login(email, password);
-
-        set({ pendingSignUp: { email, password } });
-        return { status: 'confirm_sign_up' };
-      } catch (e) {
-        if ((e as Error)?.name !== 'UsernameExistsException') throw e;
-
-        // Signed up before but never verified? Then send a new code. Otherwise they have an account.
-        try {
-          await AuthService.resendSignUpCode(email);
-          set({ pendingSignUp: { email, password } });
-          return { status: 'confirm_sign_up' };
-        } catch {
-          return { status: 'account_exists' };
-        }
-      }
-    },
-
-    confirmEmail: async (email, code) => {
-      await AuthService.confirmSignUp(email, code);
-
-      const pending = get().pendingSignUp;
-      set({ pendingSignUp: null });
-      if (!pending || pending.email !== email) return { status: 'sign_in_required' };
-
-      try {
-        return await get().login(pending.email, pending.password);
-      } catch {
-        // The email is verified; signing in just didn't work (e.g. they re-registered with a
-        // different password than the first attempt). Let them sign in themselves.
-        return { status: 'sign_in_required' };
-      }
-    },
-
-    resendCode: async (email) => {
-      await AuthService.resendSignUpCode(email);
     },
 
     logout: async () => {
@@ -219,6 +160,13 @@ export const useAuthStore = create<AuthState>((set, get) => {
         console.warn('[Auth] Failed to end active conversation on logout:', e);
       }
 
+      await clearLocalSession();
+    },
+
+    deleteAccount: async () => {
+      // Only clean up this device once the server has really deleted the account; if it
+      // couldn't, the user stays signed in and can try again
+      await AuthService.deleteAccount();
       await clearLocalSession();
     },
 

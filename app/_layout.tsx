@@ -1,5 +1,7 @@
 import { Stack } from 'expo-router';
 import { useEffect } from 'react';
+import { View } from 'react-native';
+import { keyboardRoot } from '../src/hooks/useKeyboardOverlap';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -22,13 +24,23 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="light" backgroundColor={Colors.bg.primary} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: Colors.bg.primary } }}>
-        <Stack.Screen name="index" />
-        <Stack.Screen name="(auth)" />
-        <Stack.Screen name="(onboarding)" />
-        <Stack.Screen name="(tabs)" />
-      </Stack>
+      {/* The reference for useKeyboardOverlap: it measures screens against this view's bottom */}
+      <View
+        ref={keyboardRoot.ref}
+        collapsable={false}
+        style={{ flex: 1 }}
+        onLayout={(e) => {
+          keyboardRoot.height = e.nativeEvent.layout.height;
+        }}
+      >
+        <StatusBar style="light" backgroundColor={Colors.bg.primary} />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: Colors.bg.primary } }}>
+          <Stack.Screen name="index" />
+          <Stack.Screen name="(auth)" />
+          <Stack.Screen name="(onboarding)" />
+          <Stack.Screen name="(tabs)" />
+        </Stack>
+      </View>
     </SafeAreaProvider>
   );
 }

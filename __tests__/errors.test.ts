@@ -62,9 +62,10 @@ describe('isNetworkError', () => {
 
 describe('getErrorMessage', () => {
   it('translates Cognito errors', () => {
-    expect(getErrorMessage({ name: 'NotAuthorizedException' }, 'x')).toBe('Incorrect email or password.');
-    expect(getErrorMessage({ name: 'UsernameExistsException' }, 'x')).toMatch(/already exists/);
-    expect(getErrorMessage({ name: 'CodeMismatchException' }, 'x')).toMatch(/isn't right/);
+    expect(getErrorMessage({ name: 'OAuthSignInException', message: 'invalid_request' }, 'x')).toMatch(
+      /Google sign-in didn't complete/
+    );
+    expect(getErrorMessage({ name: 'NotAuthorizedException' }, 'x')).toMatch(/couldn't sign you in/);
     expect(getErrorMessage({ name: 'LimitExceededException' }, 'x')).toMatch(/Too many attempts/);
   });
 

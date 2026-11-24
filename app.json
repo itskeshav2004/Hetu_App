@@ -4,7 +4,7 @@
     "slug": "hetu-app",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/logo_square.png",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "scheme": "hetu",
     "backgroundColor": "#0A0F0E",
@@ -23,10 +23,9 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0A0F0E",
-        "foregroundImage": "./assets/logo_square.png",
-        "backgroundImage": "./assets/bg.png",
-        "monochromeImage": "./assets/logo_square.png"
+        "backgroundColor": "#1D6B63",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "package": "com.hetu.app",
       "predictiveBackGestureEnabled": false,

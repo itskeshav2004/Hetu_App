@@ -2,20 +2,12 @@
  * Turns the different kinds of failures the app sees (Cognito/Amplify errors,
  * backend HTTP errors, no connection) into something a person can act on.
  */
-import { PASSWORD_HINT } from './validation';
-
 const NETWORK_MESSAGE = "Can't reach the server. Check your connection and try again.";
 
 /** Error names Amplify's Auth APIs throw, mapped to what we tell the user. */
 const AUTH_MESSAGES: Record<string, string> = {
-  NotAuthorizedException: 'Incorrect email or password.',
-  UserNotFoundException: 'Incorrect email or password.',
-  UsernameExistsException: 'An account with this email already exists. Try signing in.',
-  InvalidPasswordException: `Password doesn't meet the requirements. ${PASSWORD_HINT}`,
-  CodeMismatchException: "That code isn't right. Check it and try again.",
-  ExpiredCodeException: 'That code has expired. Request a new one.',
-  CodeDeliveryFailureException: "We couldn't send the email. Please try again later.",
-  PasswordResetRequiredException: 'You need to reset your password before signing in.',
+  OAuthSignInException: "Google sign-in didn't complete. Please try again.",
+  NotAuthorizedException: "We couldn't sign you in. Please try again.",
   LimitExceededException: 'Too many attempts. Please wait a few minutes and try again.',
   TooManyRequestsException: 'Too many attempts. Please wait a few minutes and try again.',
   TooManyFailedAttemptsException: 'Too many attempts. Please wait a few minutes and try again.',

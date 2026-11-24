@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
-  KeyboardAvoidingView, Platform, ActivityIndicator,
+  Platform, ActivityIndicator,
   Alert, Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useKeyboardOverlap } from '../../../src/hooks/useKeyboardOverlap';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useChatStore, type ChatErrorKind } from '../../../src/store/chat.store';
@@ -36,6 +37,17 @@ export default function ChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const flatListRef = useRef<FlatList>(null);
+  const { ref: keyboardRef, overlap: keyboardOverlap } = useKeyboardOverlap();
+
+  // When the keyboard opens or closes the message list changes height, but keeps its scroll
+  // position, so the last message would end up under the input. If the user was reading the
+  // latest messages, scroll down once the list has its new size (onLayout), not before.
+  const nearBottomRef = useRef(true);
+  const stickToBottomRef = useRef(false);
+  useEffect(() => {
+    // Runs before the new layout happens, so this is where the user was
+    stickToBottomRef.current = nearBottomRef.current;
+  }, [keyboardOverlap]);
 
   const isOffline = useAuthStore((s) => s.isOffline);
   const {
@@ -236,11 +248,7 @@ export default function ChatScreen() {
       </View>
 
       {/* Messages */}
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={0}
-      >
+      <View ref={keyboardRef} collapsable={false} style={{ flex: 1, paddingBottom: keyboardOverlap }}>
         <FlatList
           ref={flatListRef}
           data={messages}
@@ -270,6 +278,17 @@ export default function ChatScreen() {
           }
           ListFooterComponent={isSending ? <TypingIndicator /> : null}
           onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
+          onScroll={(e) => {
+            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+            nearBottomRef.current = contentSize.height - (contentOffset.y + layoutMeasurement.height) < 80;
+          }}
+          scrollEventThrottle={100}
+          onLayout={() => {
+            if (!stickToBottomRef.current) return;
+            stickToBottomRef.current = false;
+            // Not animated, so the messages move together with the input bar
+            requestAnimationFrame(() => flatListRef.current?.scrollToEnd({ animated: false }));
+          }}
         />
 
         {/* Input bar */}
@@ -319,7 +338,7 @@ export default function ChatScreen() {
             </TouchableOpacity>
           )}
         </View>
-      </KeyboardAvoidingView>
+      </View>
 
       {/* Feedback modal */}
       <Modal visible={showFeedback} transparent animationType="slide">
