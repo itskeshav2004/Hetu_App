@@ -15,6 +15,10 @@ jest.mock('../src/db/sqlite', () => ({
 jest.mock('../src/services/tokens', () => ({ getAccessToken: jest.fn(), LEGACY_TOKEN_KEY: 'hetu_auth_token' }));
 jest.mock('../src/services/auth.service', () => ({
   AuthService: {
+    signUp: jest.fn(),
+    confirmSignUp: jest.fn(),
+    resendSignUpCode: jest.fn(),
+    signIn: jest.fn(),
     signInWithGoogle: jest.fn(),
     deleteAccount: jest.fn(),
     signOut: jest.fn(),
@@ -49,6 +53,7 @@ const user: UserOut = {
   onboarding_complete: true,
   created_at: '2026-01-01T00:00:00Z',
 };
+const named = (name: string) => Object.assign(new Error(name), { name });
 const httpError = (status: number) => ({ isAxiosError: true, message: `status ${status}`, response: { status, data: {} } });
 const offlineError = () => ({ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' });
 
@@ -59,8 +64,9 @@ beforeEach(() => {
   (OnboardingService.getProfile as jest.Mock).mockResolvedValue({});
   (UsageService.getToday as jest.Mock).mockResolvedValue({ plan: 'free' });
   auth.signOut.mockResolvedValue(undefined);
+  auth.resendSignUpCode.mockResolvedValue(undefined);
   secure.getItemAsync.mockResolvedValue(null);
-  useAuthStore.setState({ user: null, isLoading: true, isOffline: false });
+  useAuthStore.setState({ user: null, isLoading: true, isOffline: false, pendingSignUp: null });
   useUsageStore.setState({ usage: null });
 });
 
@@ -161,6 +167,118 @@ describe('initialize', () => {
       expect(sqlite.clearAllData).not.toHaveBeenCalled();
       expect(state()).toMatchObject({ user, isOffline: true });
     });
+  });
+});
+
+describe('login', () => {
+  it('signs in and loads the backend user', async () => {
+    auth.signIn.mockResolvedValue('signed_in');
+    auth.getMe.mockResolvedValue(user);
+
+    const result = await state().login('a@b.co', 'pw');
+
+    expect(result).toEqual({ status: 'signed_in', user });
+    expect(state().user).toEqual(user);
+    expect(sqlite.saveUser).toHaveBeenCalledWith(user);
+  });
+
+  it('does not leave a half signed-in session when the backend rejects the new sign-in', async () => {
+    auth.signIn.mockResolvedValue('signed_in');
+    auth.getMe.mockRejectedValue(httpError(403));
+
+    await expect(state().login('a@b.co', 'pw')).rejects.toBeDefined();
+
+    expect(auth.signOut).toHaveBeenCalled();
+    expect(state().user).toBeNull();
+  });
+
+  it('for an unverified account, sends a new code and remembers the credentials for after it', async () => {
+    auth.signIn.mockResolvedValue('confirm_sign_up');
+
+    const result = await state().login('a@b.co', 'pw');
+
+    expect(result).toEqual({ status: 'confirm_sign_up' });
+    expect(auth.resendSignUpCode).toHaveBeenCalledWith('a@b.co');
+    expect(state().pendingSignUp).toEqual({ email: 'a@b.co', password: 'pw' });
+    expect(auth.getMe).not.toHaveBeenCalled();
+  });
+
+  it('reports that a password reset is needed', async () => {
+    auth.signIn.mockResolvedValue('reset_password');
+    expect(await state().login('a@b.co', 'pw')).toEqual({ status: 'reset_password' });
+  });
+
+  it('lets a wrong password through as an error', async () => {
+    auth.signIn.mockRejectedValue(named('NotAuthorizedException'));
+    await expect(state().login('a@b.co', 'bad')).rejects.toMatchObject({ name: 'NotAuthorizedException' });
+  });
+});
+
+describe('register', () => {
+  it('creates the account and waits for the emailed code', async () => {
+    auth.signUp.mockResolvedValue('confirm_sign_up');
+
+    const result = await state().register('a@b.co', 'Passw0rd1', 'Ada');
+
+    expect(result).toEqual({ status: 'confirm_sign_up' });
+    expect(auth.signUp).toHaveBeenCalledWith('a@b.co', 'Passw0rd1', 'Ada');
+    expect(state().pendingSignUp).toEqual({ email: 'a@b.co', password: 'Passw0rd1' });
+  });
+
+  it('for an email that registered but never verified, sends a new code', async () => {
+    auth.signUp.mockRejectedValue(named('UsernameExistsException'));
+    auth.resendSignUpCode.mockResolvedValue(undefined);
+
+    expect(await state().register('a@b.co', 'Passw0rd1', 'Ada')).toEqual({ status: 'confirm_sign_up' });
+  });
+
+  it('for an email that already has a verified account, says so', async () => {
+    auth.signUp.mockRejectedValue(named('UsernameExistsException'));
+    auth.resendSignUpCode.mockRejectedValue(named('InvalidParameterException')); // "User is already confirmed"
+
+    expect(await state().register('a@b.co', 'Passw0rd1', 'Ada')).toEqual({ status: 'account_exists' });
+    expect(state().pendingSignUp).toBeNull();
+  });
+
+  it('passes other errors on, such as a rejected password', async () => {
+    auth.signUp.mockRejectedValue(named('InvalidPasswordException'));
+    await expect(state().register('a@b.co', 'weak', 'Ada')).rejects.toMatchObject({ name: 'InvalidPasswordException' });
+  });
+});
+
+describe('confirmEmail', () => {
+  it('after the code is accepted, signs the user in with the credentials from sign-up', async () => {
+    useAuthStore.setState({ pendingSignUp: { email: 'a@b.co', password: 'Passw0rd1' } });
+    auth.signIn.mockResolvedValue('signed_in');
+    auth.getMe.mockResolvedValue(user);
+
+    const result = await state().confirmEmail('a@b.co', '123456');
+
+    expect(auth.confirmSignUp).toHaveBeenCalledWith('a@b.co', '123456');
+    expect(auth.signIn).toHaveBeenCalledWith('a@b.co', 'Passw0rd1');
+    expect(result).toEqual({ status: 'signed_in', user });
+    expect(state().pendingSignUp).toBeNull();
+  });
+
+  it('asks the user to sign in when there are no credentials to use (e.g. the app was restarted)', async () => {
+    expect(await state().confirmEmail('a@b.co', '123456')).toEqual({ status: 'sign_in_required' });
+    expect(auth.signIn).not.toHaveBeenCalled();
+  });
+
+  it('asks the user to sign in when the automatic sign-in fails, since the email is verified anyway', async () => {
+    useAuthStore.setState({ pendingSignUp: { email: 'a@b.co', password: 'not-the-original' } });
+    auth.signIn.mockRejectedValue(named('NotAuthorizedException'));
+
+    expect(await state().confirmEmail('a@b.co', '123456')).toEqual({ status: 'sign_in_required' });
+  });
+
+  it('a wrong code is an error and keeps the pending sign-up for the retry', async () => {
+    useAuthStore.setState({ pendingSignUp: { email: 'a@b.co', password: 'Passw0rd1' } });
+    auth.confirmSignUp.mockRejectedValue(named('CodeMismatchException'));
+
+    await expect(state().confirmEmail('a@b.co', '000000')).rejects.toMatchObject({ name: 'CodeMismatchException' });
+
+    expect(state().pendingSignUp).not.toBeNull();
   });
 });
 

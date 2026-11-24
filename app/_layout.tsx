@@ -36,6 +36,9 @@ export default function RootLayout() {
         <StatusBar style="light" backgroundColor={Colors.bg.primary} />
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: Colors.bg.primary } }}>
           <Stack.Screen name="index" />
+          {/* No swipe-back: the policy has to be accepted to get any further */}
+          <Stack.Screen name="privacy-consent" options={{ gestureEnabled: false }} />
+          <Stack.Screen name="privacy-policy" />
           <Stack.Screen name="(auth)" />
           <Stack.Screen name="(onboarding)" />
           <Stack.Screen name="(tabs)" />

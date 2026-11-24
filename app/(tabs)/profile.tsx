@@ -10,7 +10,6 @@ import { useAuthStore } from '../../src/store/auth.store';
 import { useProfileStore } from '../../src/store/profile.store';
 import { useUsageStore } from '../../src/store/usage.store';
 import { UsageMeter } from '../../src/components/usage/UsageMeter';
-import { openPrivacyPolicy } from '../../src/utils/privacy';
 import { getErrorMessage } from '../../src/utils/errors';
 import { Colors } from '../../src/constants/colors';
 import { BorderRadius, FontSize, FontWeight, Spacing } from '../../src/constants/layout';
@@ -121,13 +120,13 @@ export default function ProfileScreen() {
         <View style={styles.section}>
           <TouchableOpacity
             style={styles.linkBtn}
-            onPress={openPrivacyPolicy}
+            onPress={() => router.push('/privacy-policy')}
             activeOpacity={0.8}
-            accessibilityRole="link"
+            accessibilityRole="button"
           >
             <Ionicons name="shield-checkmark-outline" size={20} color={Colors.teal[400]} />
             <Text style={styles.linkBtnText}>Privacy Policy</Text>
-            <Ionicons name="open-outline" size={16} color={Colors.text.tertiary} />
+            <Ionicons name="chevron-forward" size={16} color={Colors.text.tertiary} />
           </TouchableOpacity>
 
           <TouchableOpacity

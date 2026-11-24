@@ -1,96 +1,120 @@
 import React, { useState } from 'react';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { Text, TouchableOpacity, Alert, StyleSheet, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuthStore } from '../../src/store/auth.store';
-import { AuthScreen } from '../../src/components/auth/AuthScreen';
+import { Button } from '../../src/components/ui/Button';
+import { Input } from '../../src/components/ui/Input';
+import { AuthScreen, authFooterStyles } from '../../src/components/auth/AuthScreen';
 import { GoogleButton } from '../../src/components/auth/GoogleButton';
+import { OrDivider } from '../../src/components/auth/OrDivider';
+import { useGoogleSignIn } from '../../src/hooks/useGoogleSignIn';
 import { Colors } from '../../src/constants/colors';
-import { FontSize, FontWeight, Spacing } from '../../src/constants/layout';
+import { FontSize, Spacing } from '../../src/constants/layout';
 import { getErrorMessage } from '../../src/utils/errors';
-import { openPrivacyPolicy } from '../../src/utils/privacy';
+import { normalizeEmail, validateEmail } from '../../src/utils/validation';
 
-/**
- * The only way in: "Continue with Google" signs in existing users and creates the account of new ones.
- * The user has to agree to the privacy policy first, before any data is collected.
- */
+/** Sign in with Google or with an email and password. */
 export default function LoginScreen() {
   const router = useRouter();
-  const loginWithGoogle = useAuthStore((s) => s.loginWithGoogle);
-  const [loading, setLoading] = useState(false);
-  const [agreed, setAgreed] = useState(false);
+  const params = useLocalSearchParams<{ email?: string }>();
+  const login = useAuthStore((s) => s.login);
+  const { signInWithGoogle, googleLoading } = useGoogleSignIn();
 
-  async function handleGoogle() {
-    if (!agreed) return;
+  const [email, setEmail] = useState(params.email ?? '');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
+  const busy = loading || googleLoading;
+
+  function validate() {
+    const e: typeof errors = {};
+    e.email = validateEmail(email);
+    if (!password) e.password = 'Password is required';
+    setErrors(e);
+    return !e.email && !e.password;
+  }
+
+  async function handleLogin() {
+    if (!validate()) return;
     setLoading(true);
     try {
-      const result = await loginWithGoogle();
+      const address = normalizeEmail(email);
+      const result = await login(address, password);
+
       if (result.status === 'signed_in') {
         router.replace(result.user.onboarding_complete ? '/(tabs)/home' : '/(onboarding)/welcome');
+      } else if (result.status === 'confirm_sign_up') {
+        // Registered but never verified: a new code was just sent
+        router.push({ pathname: '/(auth)/verify-email', params: { email: address, unverified: '1' } });
+      } else {
+        router.push({ pathname: '/(auth)/forgot-password', params: { email: address } });
       }
-      // 'cancelled': the user closed the browser, so stay on this screen
     } catch (err: unknown) {
-      Alert.alert('Sign-in failed', getErrorMessage(err, "We couldn't sign you in with Google. Please try again."));
+      Alert.alert('Login failed', getErrorMessage(err, 'Login failed. Check your credentials.'));
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <AuthScreen title="Welcome to Hetu" subtitle="Sign in or create your account">
-      <TouchableOpacity
-        style={styles.consentRow}
-        onPress={() => setAgreed((v) => !v)}
-        activeOpacity={0.8}
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: agreed }}
-      >
-        <Ionicons
-          name={agreed ? 'checkbox' : 'square-outline'}
-          size={24}
-          color={agreed ? Colors.teal[400] : Colors.text.tertiary}
-        />
-        <Text style={styles.consentText}>
-          I have read and agree to the{' '}
-          <Text style={styles.link} onPress={openPrivacyPolicy} accessibilityRole="link">
-            Privacy Policy
-          </Text>
-          , including that my profile and conversations are processed by AI service providers to
-          generate Hetu's replies.
-        </Text>
-      </TouchableOpacity>
+    <AuthScreen
+      title="Welcome back"
+      subtitle="Sign in to Hetu"
+      footer={
+        <>
+          <Text style={authFooterStyles.text}>Don't have an account? </Text>
+          <TouchableOpacity onPress={() => router.push('/(auth)/register')}>
+            <Text style={authFooterStyles.link}>Create one</Text>
+          </TouchableOpacity>
+        </>
+      }
+    >
+      <GoogleButton onPress={signInWithGoogle} loading={googleLoading} disabled={busy} />
 
-      <View style={styles.buttonWrap}>
-        <GoogleButton onPress={handleGoogle} loading={loading} disabled={!agreed} />
+      <OrDivider />
+
+      <Input
+        label="Email"
+        placeholder="you@example.com"
+        value={email}
+        onChangeText={setEmail}
+        keyboardType="email-address"
+        error={errors.email}
+        autoComplete="email"
+      />
+      <Input
+        label="Password"
+        placeholder="••••••••"
+        value={password}
+        onChangeText={setPassword}
+        isPassword
+        error={errors.password}
+        autoComplete="password"
+      />
+
+      <View style={styles.forgotRow}>
+        <TouchableOpacity
+          onPress={() =>
+            router.push({ pathname: '/(auth)/forgot-password', params: { email: normalizeEmail(email) } })
+          }
+        >
+          <Text style={styles.forgotText}>Forgot password?</Text>
+        </TouchableOpacity>
       </View>
-      <Text style={styles.note}>New to Hetu? Continuing with Google creates your account.</Text>
+
+      <Button
+        label="Sign In"
+        onPress={handleLogin}
+        loading={loading}
+        disabled={googleLoading}
+        style={styles.loginBtn}
+      />
     </AuthScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  consentRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: Spacing.sm,
-    marginBottom: Spacing.md,
-  },
-  consentText: {
-    flex: 1,
-    color: Colors.text.secondary,
-    fontSize: FontSize.sm,
-    lineHeight: 20,
-  },
-  link: {
-    color: Colors.teal[400],
-    fontWeight: FontWeight.semibold,
-    textDecorationLine: 'underline',
-  },
-  buttonWrap: { marginTop: Spacing.xs },
-  note: {
-    color: Colors.text.tertiary,
-    fontSize: FontSize.sm,
-    textAlign: 'center',
-    marginTop: Spacing.md,
-  },
+  forgotRow: { alignItems: 'flex-end', marginTop: -Spacing.xs, marginBottom: Spacing.xs },
+  forgotText: { color: Colors.teal[400], fontSize: FontSize.sm },
+  loginBtn: { marginTop: Spacing.sm },
 });
