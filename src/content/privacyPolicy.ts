@@ -9,8 +9,8 @@
  */
 
 /** Which wording the user accepted. Change it whenever the policy changes in a way users must agree to again. */
-export const PRIVACY_POLICY_VERSION = '2026-11-25';
-export const PRIVACY_POLICY_UPDATED = '25 November 2026';
+export const PRIVACY_POLICY_VERSION = '2026-11-29';
+export const PRIVACY_POLICY_UPDATED = '29 November 2026';
 
 export type PolicyBlock =
   | { type: 'subheading'; text: string }
@@ -221,7 +221,7 @@ export const PRIVACY_POLICY_SECTIONS: PolicySection[] = [
     blocks: [
       {
         type: 'paragraph',
-        text: "Data sent between the App and our servers is encrypted in transit (HTTPS). Your sign-in tokens are held in your device's secure storage, access to our systems is restricted, and requests to our API are protected against abuse. No system is perfectly secure, so we cannot guarantee absolute security, but we work to protect your information and will notify you and the relevant authorities of a breach where the law requires it.",
+        text: "Data sent between the App and our servers is encrypted in transit (HTTPS), and the database that stores your profile, conversations and insights is encrypted at rest. Your sign-in tokens are held in your device's secure storage, access to our systems is restricted, and requests to our API are protected against abuse. No system is perfectly secure, so we cannot guarantee absolute security, but we work to protect your information and will notify you and the relevant authorities of a breach where the law requires it.",
       },
     ],
   },

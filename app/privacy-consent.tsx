@@ -4,6 +4,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Button } from '../src/components/ui/Button';
+import { Checkbox } from '../src/components/ui/Checkbox';
+import { IMPORTANT_NOTICE_CHECKBOX_LABEL } from '../src/content/importantNotice';
 import { PolicyDocument } from '../src/components/privacy/PolicyDocument';
 import { usePrivacyStore } from '../src/store/privacy.store';
 import { Colors } from '../src/constants/colors';
@@ -11,13 +13,16 @@ import { FontSize, Spacing } from '../src/constants/layout';
 
 /**
  * Shown the first time the app is opened on a device (and again when the policy changes).
- * Nothing else in the app is reachable until the policy has been read to the end and
- * accepted, so the Accept button stays disabled until the reader reaches the bottom.
+ * Nothing else in the app is reachable until the policy (which ends with the "Important Notice:
+ * Educational & Self-Help Tool Only") has been read to the end and agreed to. The checkbox is
+ * unchecked each time the screen opens and the I Agree button stays disabled until the reader has
+ * reached the bottom and ticked it.
  */
 export default function PrivacyConsentScreen() {
   const router = useRouter();
   const accept = usePrivacyStore((s) => s.accept);
   const [reachedEnd, setReachedEnd] = useState(false);
+  const [understood, setUnderstood] = useState(false);
   const [saving, setSaving] = useState(false);
 
   async function handleAccept() {
@@ -35,7 +40,9 @@ export default function PrivacyConsentScreen() {
     <SafeAreaView style={styles.screen}>
       <View style={styles.intro}>
         <Text style={styles.introTitle}>Before you start</Text>
-        <Text style={styles.introText}>Please read how Hetu handles your information, and accept to continue.</Text>
+        <Text style={styles.introText}>
+          Please read how Hetu handles your information and what Hetu is (and is not), then agree to continue.
+        </Text>
       </View>
 
       <PolicyDocument onReachedEnd={() => setReachedEnd(true)} />
@@ -43,16 +50,22 @@ export default function PrivacyConsentScreen() {
       <View style={styles.footer}>
         {reachedEnd ? (
           <Text style={styles.agree}>
-            By tapping Accept you agree to this Privacy Policy, including that your profile and conversations are
+            By tapping I Agree you accept this Privacy Policy, including that your profile and conversations are
             processed by AI service providers to generate Hetu's replies.
           </Text>
         ) : (
           <View style={styles.hintRow}>
             <Ionicons name="arrow-down-circle-outline" size={18} color={Colors.text.tertiary} />
-            <Text style={styles.hint}>Scroll to the end of the policy to accept</Text>
+            <Text style={styles.hint}>Scroll to the end, including the Important Notice, to continue</Text>
           </View>
         )}
-        <Button label="I Accept" onPress={handleAccept} loading={saving} disabled={!reachedEnd} />
+        <Checkbox
+          label={IMPORTANT_NOTICE_CHECKBOX_LABEL}
+          checked={understood}
+          onChange={setUnderstood}
+          disabled={!reachedEnd || saving}
+        />
+        <Button label="I Agree" onPress={handleAccept} loading={saving} disabled={!reachedEnd || !understood} />
       </View>
     </SafeAreaView>
   );

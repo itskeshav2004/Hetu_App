@@ -16,6 +16,11 @@ import {
   PRIVACY_POLICY_UPDATED,
   type PolicyBlock,
 } from '../../content/privacyPolicy';
+import {
+  IMPORTANT_NOTICE_INTRO,
+  IMPORTANT_NOTICE_POINTS,
+  IMPORTANT_NOTICE_TITLE,
+} from '../../content/importantNotice';
 
 /** How close to the very end counts as having reached it (px); scroll positions are fractional. */
 const END_TOLERANCE = 24;
@@ -146,6 +151,16 @@ export function PolicyDocument({ onReachedEnd }: PolicyDocumentProps) {
           ))}
         </View>
       ))}
+
+      <View style={styles.notice} accessibilityRole="summary">
+        <Text style={styles.noticeTitle}>{IMPORTANT_NOTICE_TITLE}</Text>
+        <Text style={styles.noticeText}>{IMPORTANT_NOTICE_INTRO}</Text>
+        {IMPORTANT_NOTICE_POINTS.map((point) => (
+          <Text key={point.label} style={styles.noticeText}>
+            <Text style={styles.bold}>{point.label}</Text> {point.text}
+          </Text>
+        ))}
+      </View>
     </ScrollView>
   );
 }
@@ -186,6 +201,18 @@ const styles = StyleSheet.create({
   listItem: { flexDirection: 'row', gap: Spacing.sm },
   bullet: { color: Colors.teal[400], fontSize: FontSize.md, lineHeight: 23 },
   listText: { flex: 1, color: Colors.text.secondary, fontSize: FontSize.md, lineHeight: 23 },
+  notice: {
+    backgroundColor: Colors.bg.secondary,
+    borderColor: Colors.sattva.main,
+    borderWidth: 1,
+    borderLeftWidth: 3,
+    borderRadius: BorderRadius.sm,
+    padding: Spacing.md,
+    marginTop: Spacing.xl,
+    gap: Spacing.sm,
+  },
+  noticeTitle: { color: Colors.sattva.main, fontSize: FontSize.lg, fontWeight: FontWeight.bold },
+  noticeText: { color: Colors.text.secondary, fontSize: FontSize.md, lineHeight: 23 },
   providerCard: {
     backgroundColor: Colors.bg.secondary,
     borderColor: Colors.bg.border,
