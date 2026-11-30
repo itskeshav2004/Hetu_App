@@ -1,27 +1,57 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
-  KeyboardAvoidingView, Platform, ActivityIndicator,
+  Platform, ActivityIndicator,
   Alert, Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useKeyboardOverlap } from '../../../src/hooks/useKeyboardOverlap';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useChatStore } from '../../../src/store/chat.store';
+import { useChatStore, type ChatErrorKind } from '../../../src/store/chat.store';
 import { useAuthStore } from '../../../src/store/auth.store';
 import { MessageBubble, TypingIndicator } from '../../../src/components/chat/MessageBubble';
 import { Colors } from '../../../src/constants/colors';
 import { BorderRadius, FontSize, FontWeight, Spacing } from '../../../src/constants/layout';
 import type { MessageOut } from '../../../src/types/api.types';
+import {
+  preloadVoiceModel,
+  startRecording,
+  stopRecordingAndTranscribe,
+  cancelRecording,
+} from '../../../src/services/voice.service';
+
+// Voice input is iOS-first for now — Android's MediaRecorder can't emit raw
+// PCM/WAV, which whisper.cpp needs, so the mic button is hidden there until
+// a transcoding path is added.
+const VOICE_INPUT_SUPPORTED = Platform.OS === 'ios';
+
+const ERROR_TITLES: Record<ChatErrorKind, string> = {
+  offline: 'Offline Mode',
+  quota: 'Daily limit reached',
+  busy: 'Please wait',
+  failed: 'Something went wrong',
+};
 
 export default function ChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const flatListRef = useRef<FlatList>(null);
+  const { ref: keyboardRef, overlap: keyboardOverlap } = useKeyboardOverlap();
+
+  // When the keyboard opens or closes the message list changes height, but keeps its scroll
+  // position, so the last message would end up under the input. If the user was reading the
+  // latest messages, scroll down once the list has its new size (onLayout), not before.
+  const nearBottomRef = useRef(true);
+  const stickToBottomRef = useRef(false);
+  useEffect(() => {
+    // Runs before the new layout happens, so this is where the user was
+    stickToBottomRef.current = nearBottomRef.current;
+  }, [keyboardOverlap]);
 
   const isOffline = useAuthStore((s) => s.isOffline);
   const {
-    messages, activeConversation, isLoading, isSending, error,
+    messages, activeConversation, isLoading, isSending, error, errorKind,
     loadConversation, sendMessage, editLastMessage, stopSending,
     deleteConversation, submitFeedback, clearActive, endConversation,
   } = useChatStore();
@@ -32,6 +62,9 @@ export default function ChatScreen() {
 
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
+
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
 
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
 
@@ -44,6 +77,16 @@ export default function ChatScreen() {
     return () => clearActive();
   }, [id]);
 
+  // Pre-warm the on-device whisper model so the first recording doesn't stall.
+  useEffect(() => {
+    if (VOICE_INPUT_SUPPORTED) {
+      preloadVoiceModel().catch((e) => console.warn('[Voice] Preload failed:', e));
+    }
+    return () => {
+      cancelRecording().catch(() => {});
+    };
+  }, []);
+
   useEffect(() => {
     if (messages.length > 0) {
       setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
@@ -52,9 +95,38 @@ export default function ChatScreen() {
 
   useEffect(() => {
     if (error) {
-      Alert.alert('Offline Mode', error);
+      Alert.alert(ERROR_TITLES[errorKind ?? 'offline'], error);
     }
   }, [error]);
+
+  async function handleMicPress() {
+    if (isTranscribing) return;
+
+    if (isRecordingVoice) {
+      // Stop & transcribe
+      setIsRecordingVoice(false);
+      setIsTranscribing(true);
+      try {
+        const text = await stopRecordingAndTranscribe();
+        if (text) {
+          // Populate the input for the user to review/edit before sending.
+          setInput((prev) => (prev ? `${prev} ${text}` : text));
+        }
+      } catch (e: any) {
+        Alert.alert('Voice input failed', e?.message || 'Could not transcribe your recording.');
+      } finally {
+        setIsTranscribing(false);
+      }
+      return;
+    }
+
+    try {
+      await startRecording();
+      setIsRecordingVoice(true);
+    } catch (e: any) {
+      Alert.alert('Microphone unavailable', e?.message || 'Could not start recording.');
+    }
+  }
 
   async function handleSend() {
     const text = input.trim();
@@ -68,6 +140,7 @@ export default function ChatScreen() {
       return;
     }
     setInput('');
+
     await sendMessage(text);
   }
 
@@ -175,11 +248,7 @@ export default function ChatScreen() {
       </View>
 
       {/* Messages */}
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={0}
-      >
+      <View ref={keyboardRef} collapsable={false} style={{ flex: 1, paddingBottom: keyboardOverlap }}>
         <FlatList
           ref={flatListRef}
           data={messages}
@@ -209,13 +278,24 @@ export default function ChatScreen() {
           }
           ListFooterComponent={isSending ? <TypingIndicator /> : null}
           onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
+          onScroll={(e) => {
+            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+            nearBottomRef.current = contentSize.height - (contentOffset.y + layoutMeasurement.height) < 80;
+          }}
+          scrollEventThrottle={100}
+          onLayout={() => {
+            if (!stickToBottomRef.current) return;
+            stickToBottomRef.current = false;
+            // Not animated, so the messages move together with the input bar
+            requestAnimationFrame(() => flatListRef.current?.scrollToEnd({ animated: false }));
+          }}
         />
 
         {/* Input bar */}
         <View style={styles.inputBar}>
           <TextInput
             style={styles.textInput}
-            placeholder="Message Hetu…"
+            placeholder={isRecordingVoice ? 'Listening…' : 'Message Hetu…'}
             placeholderTextColor={Colors.text.tertiary}
             value={input}
             onChangeText={setInput}
@@ -224,6 +304,26 @@ export default function ChatScreen() {
             editable={!isSending}
             onSubmitEditing={handleSend}
           />
+          {VOICE_INPUT_SUPPORTED && (
+            <TouchableOpacity
+              style={[
+                styles.micBtn,
+                isRecordingVoice && styles.micBtnActive,
+              ]}
+              onPress={handleMicPress}
+              disabled={isSending || isTranscribing}
+            >
+              {isTranscribing ? (
+                <ActivityIndicator size="small" color={Colors.white} />
+              ) : (
+                <Ionicons
+                  name={isRecordingVoice ? 'radio-button-on' : 'mic-outline'}
+                  size={20}
+                  color={Colors.white}
+                />
+              )}
+            </TouchableOpacity>
+          )}
           {isSending ? (
             <TouchableOpacity style={styles.stopBtn} onPress={stopSending}>
               <Ionicons name="square" size={16} color={Colors.white} />
@@ -238,7 +338,7 @@ export default function ChatScreen() {
             </TouchableOpacity>
           )}
         </View>
-      </KeyboardAvoidingView>
+      </View>
 
       {/* Feedback modal */}
       <Modal visible={showFeedback} transparent animationType="slide">
@@ -311,6 +411,14 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.teal[600], alignItems: 'center', justifyContent: 'center',
   },
   sendBtnDisabled: { backgroundColor: Colors.bg.tertiary },
+  micBtn: {
+    width: 44, height: 44, borderRadius: 22,
+    backgroundColor: Colors.bg.tertiary, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: Colors.bg.border,
+  },
+  micBtnActive: {
+    backgroundColor: Colors.urgency.high, borderColor: Colors.urgency.high,
+  },
   stopBtn: {
     width: 44, height: 44, borderRadius: 22,
     backgroundColor: Colors.urgency.high, alignItems: 'center', justifyContent: 'center',

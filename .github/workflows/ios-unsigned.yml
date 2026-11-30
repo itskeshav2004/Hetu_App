@@ -1,0 +1,110 @@
+# Builds an UNSIGNED iOS Release .ipa on a GitHub-hosted macOS runner.
+# No Apple Developer account needed: sign + install it on a device from
+# Windows with Sideloadly and a free Apple ID (app expires after 7 days).
+#
+# Run it from: Actions tab -> "iOS unsigned IPA" -> Run workflow.
+# Required repository secrets (Settings -> Secrets and variables -> Actions):
+#   EXPO_PUBLIC_API_URL
+#   EXPO_PUBLIC_COGNITO_USER_POOL_ID
+#   EXPO_PUBLIC_COGNITO_CLIENT_ID
+#   EXPO_PUBLIC_COGNITO_OAUTH_DOMAIN
+
+name: iOS unsigned IPA
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-unsigned-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      # The Whisper model is gitignored (/assets/models/*) but is bundled into
+      # the app at build time by voice.service.ts, so fetch it here.
+      - name: Cache Whisper model
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: assets/models/ggml-base.en.bin
+          key: whisper-ggml-base.en-v1
+
+      - name: Download Whisper model
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p assets/models
+          curl -fL --retry 3 -o assets/models/ggml-base.en.bin \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
+
+      # EXPO_PUBLIC_* values are inlined into the JS bundle at build time.
+      - name: Write .env
+        env:
+          EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
+          EXPO_PUBLIC_COGNITO_USER_POOL_ID: ${{ secrets.EXPO_PUBLIC_COGNITO_USER_POOL_ID }}
+          EXPO_PUBLIC_COGNITO_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_COGNITO_CLIENT_ID }}
+          EXPO_PUBLIC_COGNITO_OAUTH_DOMAIN: ${{ secrets.EXPO_PUBLIC_COGNITO_OAUTH_DOMAIN }}
+        run: |
+          for v in EXPO_PUBLIC_API_URL EXPO_PUBLIC_COGNITO_USER_POOL_ID EXPO_PUBLIC_COGNITO_CLIENT_ID EXPO_PUBLIC_COGNITO_OAUTH_DOMAIN; do
+            if [ -z "${!v}" ]; then echo "::error::Missing repository secret $v"; exit 1; fi
+            echo "$v=${!v}" >> .env
+          done
+
+      - name: Expo prebuild (generates ios/ and runs pod install)
+        run: npx expo prebuild --platform ios --clean --non-interactive
+
+      - name: Build unsigned Release app
+        run: |
+          cd ios
+          WORKSPACE=$(ls -d *.xcworkspace | head -n1)
+          SCHEME="${WORKSPACE%.xcworkspace}"
+          echo "Workspace: $WORKSPACE  Scheme: $SCHEME"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build > xcodebuild.log 2>&1 && STATUS=0 || STATUS=$?
+          grep -E "error:|\*\* BUILD" xcodebuild.log | tail -n 50 || true
+          exit $STATUS
+
+      - name: Package .ipa
+        run: |
+          APP=$(ls -d ios/build/Build/Products/Release-iphoneos/*.app | head -n1)
+          echo "App bundle: $APP"
+          mkdir -p dist/Payload
+          cp -R "$APP" dist/Payload/
+          cd dist && zip -qr Hetu-unsigned.ipa Payload
+          ls -lh Hetu-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hetu-unsigned-ipa
+          path: dist/Hetu-unsigned.ipa
+          retention-days: 7
+
+      - name: Upload xcodebuild log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ios/xcodebuild.log
+          if-no-files-found: ignore

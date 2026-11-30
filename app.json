@@ -4,7 +4,7 @@
     "slug": "hetu-app",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/logo_square.png",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "scheme": "hetu",
     "backgroundColor": "#0A0F0E",
@@ -16,18 +16,21 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.hetu.app",
-      "buildNumber": "1.0.0"
+      "buildNumber": "1.0.0",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Hetu uses your microphone to let you talk to your AI companion with your voice."
+      }
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0A0F0E",
-        "foregroundImage": "./assets/logo_square.png",
-        "backgroundImage": "./assets/bg.png",
-        "monochromeImage": "./assets/logo_square.png"
+        "backgroundColor": "#1D6B63",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "package": "com.hetu.app",
       "predictiveBackGestureEnabled": false,
-      "versionCode": 1
+      "versionCode": 1,
+      "permissions": ["RECORD_AUDIO"]
     },
     "web": {
       "favicon": "./assets/logo.png",
@@ -39,6 +42,12 @@
       "expo-sqlite",
       "expo-font",
       "expo-dev-client",
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Hetu uses your microphone to let you talk to your AI companion with your voice."
+        }
+      ],
       [
         "expo-splash-screen",
         {
