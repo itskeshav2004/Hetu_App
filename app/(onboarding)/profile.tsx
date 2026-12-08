@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, Alert,
+  View, Text, StyleSheet, Alert,
   TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,7 +9,7 @@ import { OnboardingService } from '../../src/services/onboarding.service';
 import { useProfileStore } from '../../src/store/profile.store';
 import { Button } from '../../src/components/ui/Button';
 import { Input } from '../../src/components/ui/Input';
-import { useKeyboardOverlap } from '../../src/hooks/useKeyboardOverlap';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { Colors } from '../../src/constants/colors';
 import { FontSize, FontWeight, Spacing } from '../../src/constants/layout';
 import type { ProfileIn } from '../../src/types/api.types';
@@ -20,7 +20,6 @@ const EDU_OPTIONS    = ['High School', "Bachelor's", "Master's", 'PhD', 'Other']
 export default function ProfileScreen() {
   const router = useRouter();
   const { setProfile } = useProfileStore();
-  const { ref: keyboardRef, overlap: keyboardOverlap } = useKeyboardOverlap();
 
   const [form, setForm] = useState<ProfileIn>({
     age: undefined,
@@ -61,8 +60,12 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.screen}>
-      <View ref={keyboardRef} collapsable={false} style={{ flex: 1, paddingBottom: keyboardOverlap }}>
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      {/* Scrolls the focused field into view above the keyboard, as the keyboard moves */}
+      <KeyboardAwareScrollView
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+        bottomOffset={Spacing.lg}
+      >
 
         {/* Header */}
         <View style={styles.header}>
@@ -142,8 +145,7 @@ export default function ProfileScreen() {
           style={styles.nextBtn}
         />
 
-      </ScrollView>
-      </View>
+      </KeyboardAwareScrollView>
     </SafeAreaView>
   );
 }

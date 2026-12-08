@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Alert, View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -7,6 +7,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../src/store/auth.store';
 import { useChatStore } from '../../src/store/chat.store';
 import { Colors } from '../../src/constants/colors';
+import { PressableScale } from '../../src/components/ui/PressableScale';
+import { NEW_CONVERSATION_ID, useOpenConversation } from '../../src/navigation/conversation';
+import { haptic } from '../../src/utils/haptics';
 import { BorderRadius, FontSize, FontWeight, Shadow, Spacing } from '../../src/constants/layout';
 
 function getGreeting(): string {
@@ -19,22 +22,20 @@ function getGreeting(): string {
 export default function HomeScreen() {
   const router = useRouter();
   const { user } = useAuthStore();
-  const { conversations, loadConversations, startNewConversation } = useChatStore();
+  const conversations = useChatStore((s) => s.conversations);
+  const openConversation = useOpenConversation();
 
   useEffect(() => {
-    loadConversations();
+    useChatStore.getState().loadConversations();
   }, []);
 
   const recentConvs = conversations.slice(0, 3);
   const firstName = user?.full_name?.split(' ')[0] ?? 'there';
 
-  async function handleNewChat() {
-    try {
-      const id = await startNewConversation();
-      router.push(`/(tabs)/chat/${id}`);
-    } catch (err: any) {
-      Alert.alert('Offline Mode', err.message || 'Internet connection required to start a new chat.');
-    }
+  // Opens straight away; the conversation is created when the first message is sent
+  function handleNewChat() {
+    haptic.light();
+    openConversation(NEW_CONVERSATION_ID);
   }
 
 
@@ -61,7 +62,7 @@ export default function HomeScreen() {
         </View>
 
         {/* Start chat CTA */}
-        <TouchableOpacity style={styles.chatCta} onPress={handleNewChat} activeOpacity={0.85}>
+        <PressableScale style={styles.chatCta} onPress={handleNewChat} scaleTo={0.98}>
           <View style={styles.chatCtaLeft}>
             <View style={styles.chatCtaIcon}>
               <Ionicons name="chatbubbles" size={24} color={Colors.white} />
@@ -72,7 +73,7 @@ export default function HomeScreen() {
             </View>
           </View>
           <Ionicons name="arrow-forward-circle" size={28} color={Colors.teal[300]} />
-        </TouchableOpacity>
+        </PressableScale>
 
         {/* Recent chats */}
         {recentConvs.length > 0 && (
@@ -87,7 +88,7 @@ export default function HomeScreen() {
               <TouchableOpacity
                 key={conv.id}
                 style={styles.convRow}
-                onPress={() => router.push(`/(tabs)/chat/${conv.id}`)}
+                onPress={() => openConversation(conv.id)}
                 activeOpacity={0.7}
               >
                 <View style={styles.convIcon}>
