@@ -30,7 +30,9 @@
       "package": "com.hetu.app",
       "predictiveBackGestureEnabled": false,
       "versionCode": 1,
-      "permissions": ["RECORD_AUDIO"]
+      "permissions": [
+        "RECORD_AUDIO"
+      ]
     },
     "web": {
       "favicon": "./assets/logo.png",
@@ -43,7 +45,7 @@
       "expo-font",
       "expo-dev-client",
       [
-        "expo-av",
+        "expo-audio",
         {
           "microphonePermission": "Hetu uses your microphone to let you talk to your AI companion with your voice."
         }

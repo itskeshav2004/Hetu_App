@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  TouchableOpacity,
   Text,
   StyleSheet,
   ActivityIndicator,
@@ -9,6 +8,7 @@ import {
 } from 'react-native';
 import { Colors } from '../../constants/colors';
 import { BorderRadius, FontSize, FontWeight, Spacing } from '../../constants/layout';
+import { PressableScale } from './PressableScale';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
@@ -36,10 +36,11 @@ export function Button({
   const isDisabled = disabled || loading;
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.75}
+    <PressableScale
       onPress={onPress}
       disabled={isDisabled}
+      scaleTo={0.97}
+      accessibilityState={{ disabled: isDisabled, busy: loading }}
       style={[
         styles.base,
         styles[variant],
@@ -58,7 +59,7 @@ export function Button({
           {label}
         </Text>
       )}
-    </TouchableOpacity>
+    </PressableScale>
   );
 }
 

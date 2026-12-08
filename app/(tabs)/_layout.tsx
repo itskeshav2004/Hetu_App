@@ -1,4 +1,4 @@
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../src/constants/colors';
@@ -18,10 +18,8 @@ export default function TabsLayout() {
           tabBarStyle: {
             backgroundColor: Colors.bg.secondary,
             borderTopColor: Colors.bg.border,
-            borderTopWidth: 1,
-            height: 88,
-            paddingBottom: 28,
-            paddingTop: 10,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            // No fixed height: the tab bar sizes itself to the device's safe area
           },
           tabBarActiveTintColor: Colors.teal[400],
           tabBarInactiveTintColor: Colors.text.tertiary,
@@ -58,11 +56,6 @@ export default function TabsLayout() {
               <Ionicons name="person-outline" size={size} color={color} />
             ),
           }}
-        />
-        {/* Hidden from tab bar — navigated to programmatically */}
-        <Tabs.Screen
-          name="chat/[id]"
-          options={{ href: null }}
         />
       </Tabs>
     </View>

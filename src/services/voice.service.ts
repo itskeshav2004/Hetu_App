@@ -1,6 +1,17 @@
-import { Audio } from 'expo-av';
+import {
+  AudioModule,
+  AudioQuality,
+  IOSOutputFormat,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  type AudioRecorder,
+  type RecordingOptions,
+} from 'expo-audio';
 import * as FileSystem from 'expo-file-system/legacy';
-import { initWhisper, type WhisperContext } from 'whisper.rn';
+import { Platform } from 'react-native';
+// `whisper.rn/index` (not bare `whisper.rn`): the package's `exports` map has no
+// "." entry, only "./*", so the bare specifier makes Metro warn and fall back.
+import { initWhisper, type WhisperContext } from 'whisper.rn/index';
 
 /**
  * Voice service — on-device speech-to-text using whisper.cpp (base.en model)
@@ -12,8 +23,8 @@ import { initWhisper, type WhisperContext } from 'whisper.rn';
  * natively. Android support is a known follow-up (MediaRecorder can't emit
  * raw PCM/WAV directly, so a transcoding step is needed there).
  *
- * NOTE: whisper.rn ships native code, so a dev-client rebuild is required
- * after installing it (`npx expo prebuild` + `npx expo run:ios`).
+ * NOTE: whisper.rn and expo-audio ship native code, so a dev-client rebuild is
+ * required after installing them (`npx expo prebuild` + `npx expo run:ios`).
  */
 
 // Bundled at build time — Metro treats `.bin` as a binary asset (see metro.config.js).
@@ -21,27 +32,25 @@ const MODEL_ASSET = require('../../assets/models/ggml-base.en.bin');
 
 let whisperContext: WhisperContext | null = null;
 let initPromise: Promise<WhisperContext> | null = null;
-let recording: Audio.Recording | null = null;
+let recorder: AudioRecorder | null = null;
 
 // True 16kHz mono linear-PCM WAV — the format whisper.cpp expects natively.
-const RECORDING_OPTIONS: Audio.RecordingOptions = {
+const RECORDING_OPTIONS: RecordingOptions = {
   isMeteringEnabled: false,
+  extension: '.wav',
+  sampleRate: 16000,
+  numberOfChannels: 1,
+  // Only used by Android's AAC encoder; iOS linear PCM ignores bit rate.
+  bitRate: 64000,
   android: {
     // Not yet supported for on-device transcription — see module docblock.
     extension: '.m4a',
-    outputFormat: Audio.AndroidOutputFormat.MPEG_4,
-    audioEncoder: Audio.AndroidAudioEncoder.AAC,
-    sampleRate: 16000,
-    numberOfChannels: 1,
-    bitRate: 64000,
+    outputFormat: 'mpeg4',
+    audioEncoder: 'aac',
   },
   ios: {
-    extension: '.wav',
-    outputFormat: Audio.IOSOutputFormat.LINEARPCM,
-    audioQuality: Audio.IOSAudioQuality.HIGH,
-    sampleRate: 16000,
-    numberOfChannels: 1,
-    bitRate: 256000,
+    outputFormat: IOSOutputFormat.LINEARPCM,
+    audioQuality: AudioQuality.HIGH,
     linearPCMBitDepth: 16,
     linearPCMIsBigEndian: false,
     linearPCMIsFloat: false,
@@ -51,6 +60,27 @@ const RECORDING_OPTIONS: Audio.RecordingOptions = {
     bitsPerSecond: 256000,
   },
 };
+
+/**
+ * Flattens the common + current-platform options, as `useAudioRecorder` does
+ * internally. The native recorder constructor expects this flat shape.
+ */
+function platformRecordingOptions(options: RecordingOptions) {
+  const { android, ios, web, ...common } = options;
+  const platform = Platform.OS === 'ios' ? ios : Platform.OS === 'android' ? android : web;
+  return { ...common, ...platform };
+}
+
+/** Stops and releases a recorder; returns the recorded file URI (if any). */
+async function stopAndRelease(rec: AudioRecorder): Promise<string | null> {
+  try {
+    await rec.stop();
+    return rec.uri;
+  } finally {
+    rec.release();
+    await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+  }
+}
 
 /** Lazily initializes the bundled whisper context (first call only). */
 async function getWhisperContext(): Promise<WhisperContext> {
@@ -77,13 +107,13 @@ export async function preloadVoiceModel(): Promise<void> {
 
 /** Requests microphone permission. Returns true if granted. */
 export async function requestMicPermission(): Promise<boolean> {
-  const { granted } = await Audio.requestPermissionsAsync();
+  const { granted } = await requestRecordingPermissionsAsync();
   return granted;
 }
 
 /** Starts recording audio for voice input. Throws if permission is denied. */
 export async function startRecording(): Promise<void> {
-  if (recording) {
+  if (recorder) {
     // Already recording — ignore duplicate start calls.
     return;
   }
@@ -93,13 +123,21 @@ export async function startRecording(): Promise<void> {
     throw new Error('Microphone permission is required to use voice chat.');
   }
 
-  await Audio.setAudioModeAsync({
-    allowsRecordingIOS: true,
-    playsInSilentModeIOS: true,
+  await setAudioModeAsync({
+    allowsRecording: true,
+    playsInSilentMode: true,
   });
 
-  const { recording: rec } = await Audio.Recording.createAsync(RECORDING_OPTIONS);
-  recording = rec;
+  const rec = new AudioModule.AudioRecorder(platformRecordingOptions(RECORDING_OPTIONS));
+  try {
+    await rec.prepareToRecordAsync();
+    rec.record();
+  } catch (err) {
+    rec.release();
+    await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+    throw err;
+  }
+  recorder = rec;
 }
 
 /**
@@ -108,15 +146,12 @@ export async function startRecording(): Promise<void> {
  * nothing was captured.
  */
 export async function stopRecordingAndTranscribe(): Promise<string> {
-  if (!recording) return '';
+  if (!recorder) return '';
 
-  const rec = recording;
-  recording = null;
+  const rec = recorder;
+  recorder = null;
 
-  await rec.stopAndUnloadAsync();
-  await Audio.setAudioModeAsync({ allowsRecordingIOS: false });
-
-  const uri = rec.getURI();
+  const uri = await stopAndRelease(rec);
   if (!uri) return '';
 
   const ctx = await getWhisperContext();
@@ -131,23 +166,20 @@ export async function stopRecordingAndTranscribe(): Promise<string> {
 
 /** Cancels an in-progress recording without transcribing it. */
 export async function cancelRecording(): Promise<void> {
-  if (!recording) return;
-  const rec = recording;
-  recording = null;
+  if (!recorder) return;
+  const rec = recorder;
+  recorder = null;
   try {
-    await rec.stopAndUnloadAsync();
-    const uri = rec.getURI();
+    const uri = await stopAndRelease(rec);
     if (uri) {
       FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
     }
   } catch {
     // ignore
-  } finally {
-    await Audio.setAudioModeAsync({ allowsRecordingIOS: false }).catch(() => {});
   }
 }
 
 export function isRecording(): boolean {
-  return recording !== null;
+  return recorder !== null;
 }
 

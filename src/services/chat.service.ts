@@ -7,8 +7,8 @@ import type { ConversationOut, FeedbackIn, MessageIn, MessageOut } from '../type
  */
 export const ChatService = {
   /** POST /chat/conversations — create new conversation */
-  async startConversation(): Promise<ConversationOut> {
-    const res = await api.post<ConversationOut>('/chat/conversations');
+  async startConversation(config?: AxiosRequestConfig): Promise<ConversationOut> {
+    const res = await api.post<ConversationOut>('/chat/conversations', undefined, config);
     return res.data;
   },
 

@@ -4,28 +4,35 @@ import {
   TouchableOpacity, ActivityIndicator, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useShallow } from 'zustand/react/shallow';
 import { useChatStore } from '../../../src/store/chat.store';
+import { PressableScale } from '../../../src/components/ui/PressableScale';
+import { NEW_CONVERSATION_ID, useOpenConversation } from '../../../src/navigation/conversation';
+import { haptic } from '../../../src/utils/haptics';
 import { Colors } from '../../../src/constants/colors';
 import { BorderRadius, FontSize, FontWeight, Spacing } from '../../../src/constants/layout';
 import type { ConversationOut } from '../../../src/types/api.types';
 
 export default function ChatListScreen() {
-  const router = useRouter();
-  const { conversations, isLoading, loadConversations, startNewConversation, deleteConversation } = useChatStore();
+  const openConversation = useOpenConversation();
+  const { conversations, isLoading, loadConversations, deleteConversation } = useChatStore(
+    useShallow((s) => ({
+      conversations: s.conversations,
+      isLoading: s.isLoading,
+      loadConversations: s.loadConversations,
+      deleteConversation: s.deleteConversation,
+    }))
+  );
 
   useEffect(() => {
     loadConversations();
   }, []);
 
-  async function handleNew() {
-    try {
-      const id = await startNewConversation();
-      router.push(`/(tabs)/chat/${id}`);
-    } catch (err: any) {
-      Alert.alert('Offline Mode', err.message || 'Internet connection required to start a new chat.');
-    }
+  // Opens straight away; the conversation is created when the first message is sent
+  function handleNew() {
+    haptic.light();
+    openConversation(NEW_CONVERSATION_ID);
   }
 
 
@@ -50,7 +57,7 @@ export default function ChatListScreen() {
     return (
       <TouchableOpacity
         style={styles.row}
-        onPress={() => router.push(`/(tabs)/chat/${item.id}`)}
+        onPress={() => openConversation(item.id)}
         activeOpacity={0.7}
       >
         <View style={styles.icon}>
@@ -82,9 +89,9 @@ export default function ChatListScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.title}>Conversations</Text>
-        <TouchableOpacity style={styles.newBtn} onPress={handleNew}>
+        <PressableScale style={styles.newBtn} onPress={handleNew} scaleTo={0.9} accessibilityLabel="New conversation">
           <Ionicons name="add" size={22} color={Colors.white} />
-        </TouchableOpacity>
+        </PressableScale>
       </View>
 
       {isLoading ? (
@@ -94,9 +101,9 @@ export default function ChatListScreen() {
           <Ionicons name="chatbubbles-outline" size={64} color={Colors.bg.border} />
           <Text style={styles.emptyTitle}>No conversations yet</Text>
           <Text style={styles.emptySubtitle}>Start a new conversation with Hetu</Text>
-          <TouchableOpacity style={styles.startBtn} onPress={handleNew}>
+          <PressableScale style={styles.startBtn} onPress={handleNew}>
             <Text style={styles.startBtnText}>Start chatting</Text>
-          </TouchableOpacity>
+          </PressableScale>
         </View>
       ) : (
         <FlatList

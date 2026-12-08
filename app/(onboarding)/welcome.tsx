@@ -35,9 +35,9 @@ export default function WelcomeScreen() {
           </View>
           {/* Headlines */}
           <Text style={styles.eyebrow}>WELCOME TO</Text>
-          <Text style={styles.title}>Hetu</Text>
+          <Text style={styles.title}>HetuAI</Text>
           <Text style={styles.tagline}>
-            Causal AI for your Inner journey.
+            Understand the "Why" behind how you feel.
           </Text>
 
           {/* Feature pills */}
@@ -52,7 +52,7 @@ export default function WelcomeScreen() {
 
           {/* Description */}
           <Text style={styles.desc}>
-            Hetu goes beyond typical AI by combining causal reasoning with centuries of human insight to understand what drives you. Experience personalized clarity, emotional balance, and tailored direction on your journey toward growth.
+            Hetu goes beyond typical AI—pairing causal reasoning with time-tested human wisdom to uncover what truly drives you. Gain lasting clarity, emotional balance, and tailored guidance on your journey toward real fulfillment.
           </Text>
 
           {/* CTA */}
